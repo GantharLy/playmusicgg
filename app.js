@@ -194,20 +194,14 @@ function handle(action, data) {
     case 'start': act({ type: 'start' }); break;
     case 'to-lobby': act({ type: 'lobby' }); break;
     case 'next': act({ type: 'next' }); break;
-    case 'answer': {
-      const q = L.view?.q;
-      if (!q) return;
-      act({ type: 'answer', value: q.options[Number(data.i)], qid: q.id });
-      break;
-    }
     case 'year-step': L.yearDraft = Math.max(1950, Math.min(2026, L.yearDraft + Number(data.d))); render(); break;
     case 'year-send': act({ type: 'answer', value: L.yearDraft, qid: L.view.q.id }); break;
     case 'text-send': {
       const input = document.getElementById('guess');
       const val = input?.value.trim();
       if (!val) return;
+      input.value = ''; // antes de enviar: al anfitrión la pantalla se redibuja al momento
       act({ type: 'answer', value: val, qid: L.view.q.id });
-      input.value = '';
       break;
     }
     case 'replay': {
@@ -367,6 +361,19 @@ function lobbyHTML(v) {
       : '<p class="center muted">El anfitrión elige las pruebas y empieza la partida.</p>'}`;
 }
 
+// Botón "Siguiente": hace falta que lo pulsen los dos jugadores.
+function nextButton(v, label = 'Siguiente') {
+  const me = v.you;
+  const waiting = v.order.filter((p) => v.players[p].connected && !v.ready?.[p]);
+  if (v.ready?.[me]) {
+    const names = waiting.map((p) => h(nameOf(v, p))).join(' y ');
+    return `<button class="btn primary" disabled>✓ Listo</button><p class="muted tiny">Esperando a ${names || 'tu rival'}…</p>`;
+  }
+  const others = v.order.filter((p) => p !== me && v.ready?.[p]);
+  return `<button class="btn primary big" data-action="next">${label}</button>
+    ${others.length ? `<p class="muted tiny">${others.map((p) => h(nameOf(v, p))).join(' y ')} ya está listo</p>` : ''}`;
+}
+
 function gameHTML(v) {
   switch (v.phase) {
     case 'round-intro': return `
@@ -374,8 +381,7 @@ function gameHTML(v) {
         <p class="muted">Prueba ${v.round.index + 1} de ${v.round.count}</p>
         <h1>${h(v.round.name)}</h1>
         <p>${h(v.round.desc)}</p>
-        ${timerHTML()}
-        <button class="btn primary" data-action="next">¡Vamos!</button>
+        ${nextButton(v, '¡Vamos!')}
       </section>`;
     case 'loading': return `<div class="center pad"><div class="spinner"></div><p class="muted">Preparando canción…</p></div>`;
     case 'question': return questionHTML(v);
@@ -388,7 +394,7 @@ function gameHTML(v) {
 function questionHTML(v) {
   const q = v.q;
   const me = v.you;
-  const rival = v.order.find((p) => p !== me);
+  const rival = v.order.find((p) => p !== me && v.players[p].connected);
   const head = `<div class="qhead"><span class="tag">${h(v.round.name)}</span><span class="muted">${q.num}/${q.total}</span></div>`;
 
   if (q.mode === 'mime') return head + mimeHTML(v, q, me);
@@ -397,32 +403,30 @@ function questionHTML(v) {
     ? `<div class="stages">${['1 s', '2 s', '5 s'].map((s, i) => `<span class="${i === q.stage ? 'on' : i < q.stage ? 'past' : ''}">${s}</span>`).join('')}</div>` : '';
   const song = q.song ? `<div class="songcard">${q.song.title ? `<div class="stitle">${h(q.song.title)}</div>` : ''}<div class="sartist">${q.type === 'lyrics' ? 'de ' : ''}${h(q.song.artist)}</div></div>` : '';
   const cloze = q.cloze ? `<div class="cloze">${q.cloze.map((l) => `<p>${h(l).replace('_____', '<span class="blank">_____</span>')}</p>`).join('')}</div>` : '';
-  const locked = !!q.locked?.[me];
-  const answered = !!q.answered?.[me];
-  const disabled = locked || answered;
+  const done = !!q.done?.[me];
+  const out = !!q.out?.[me];
 
   let input = '';
-  if (q.input === 'choice') {
-    input = `<div class="options">${q.options.map((o, i) => `<button class="btn option" data-action="answer" data-i="${i}" ${disabled ? 'disabled' : ''}>${h(o)}</button>`).join('')}</div>`;
-  } else if (q.input === 'year') {
-    input = answered ? '' : `<div class="year">
+  if (q.input === 'year') {
+    input = done ? '' : `<div class="year">
       <div id="year-out" class="year-out">${L.yearDraft}</div>
       <input id="year-range" type="range" min="1950" max="2026" value="${L.yearDraft}">
       <div class="row">${[-10, -1, 1, 10].map((d) => `<button class="btn small" data-action="year-step" data-d="${d}">${d > 0 ? '+' : ''}${d}</button>`).join('')}</div>
       <button class="btn primary" data-action="year-send">Enviar año</button></div>`;
-  } else if (q.input === 'text') {
-    const left = 3 - (q.attempts?.[me] || 0);
-    input = locked ? '' : `<div class="row"><input id="guess" class="input" placeholder="La palabra que falta" autocomplete="off" autocapitalize="none" spellcheck="false">
-      <button class="btn primary" data-action="text-send">Probar</button></div>
-      <p class="muted tiny center">Te quedan ${left} intento${left === 1 ? '' : 's'}</p>`;
+  } else if (!done && !out) {
+    const left = q.maxAttempts - (q.attempts?.[me] || 0);
+    input = `<div class="row"><input id="guess" class="input" placeholder="${h(q.placeholder || 'Tu respuesta')}" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="send">
+      <button class="btn primary" data-action="text-send">Responder</button></div>
+      ${q.hint ? `<p class="muted tiny center">Por ejemplo: ${h(q.hint)}</p>` : ''}
+      <p class="muted tiny center">Te quedan ${left} intento${left === 1 ? '' : 's'}${q.type === 'flash' ? ' en esta fase' : ''}</p>`;
   }
 
   const status = [];
-  if (q.lastWrong?.pid === me && !locked) status.push(`«${h(q.lastWrong.value)}» no es.`);
-  if (locked) status.push(q.type === 'flash' ? 'Has fallado. Espera a la siguiente fase…' : 'Has fallado. Ahora le toca a tu rival…');
-  if (answered) status.push('Respuesta enviada. Esperando a tu rival…');
-  if (rival && q.locked?.[rival] && !locked) status.push(`${h(nameOf(v, rival))} ha fallado.`);
-  if (rival && q.answered?.[rival] && !answered) status.push(`${h(nameOf(v, rival))} ya ha respondido.`);
+  if (q.lastWrong && !done) status.push(`«${h(q.lastWrong)}» no es.`);
+  if (done) status.push(q.type === 'year' ? 'Respuesta enviada.' : '✓ ¡Correcto!');
+  if (out) status.push(q.type === 'flash' && q.stage < 2 ? 'Sin intentos en esta fase. En la siguiente podrás volver a probar.' : 'Te has quedado sin intentos.');
+  if ((done || out) && rival && !(q.done?.[rival] || q.out?.[rival])) status.push(`Esperando a ${h(nameOf(v, rival))}…`);
+  if (rival && q.done?.[rival] && !done) status.push(q.type === 'year' ? `${h(nameOf(v, rival))} ya ha respondido.` : `${h(nameOf(v, rival))} ya ha acertado.`);
   const replay = q.clip && q.allowReplay ? '<button class="btn ghost small" data-action="replay">↻ Repetir fragmento</button>' : '';
 
   return `${head}
@@ -430,7 +434,7 @@ function questionHTML(v) {
       <h2 class="prompt">${h(q.prompt)}</h2>
       ${stage}${song}${cloze}${timerHTML()}
       ${input}
-      ${status.length ? `<p class="status">${status.join(' ')}</p>` : ''}
+      ${status.length ? `<p class="status">${status.join('<br>')}</p>` : ''}
       <div class="center">${replay}</div>
     </section>`;
 }
@@ -472,7 +476,7 @@ function revealHTML(v) {
   } else result = 'Nadie ha acertado';
   const deltas = Object.entries(r.deltas).map(([p, d]) => `<span class="delta ${d > 0 ? 'up' : 'down'}">${h(nameOf(v, p))} ${d > 0 ? '+' : ''}${d}</span>`).join(' ');
   const answers = Object.keys(r.answers).length
-    ? `<p class="muted">${Object.entries(r.answers).map(([p, a]) => `${h(nameOf(v, p))}: <b>${h(a)}</b>`).join(' · ')}</p>` : '';
+    ? `<div class="answers">${v.order.filter((p) => r.answers[p]).map((p) => `<p>${h(nameOf(v, p))}: <b>${h(r.answers[p].text)}</b> ${r.answers[p].ok ? '✓' : '✗'}</p>`).join('')}</div>` : '';
   const label = { intro: 'Era', flash: 'Era', artist: 'Canta', year: 'Salió en', genre: 'Género', lyrics: 'Faltaba', mime: 'Era' }[q.type];
   return `<section class="card center reveal">
     <p class="muted">${label}</p>
@@ -486,8 +490,7 @@ function revealHTML(v) {
     <h2>${result}</h2>
     <div>${deltas}</div>
     ${answers}
-    ${timerHTML()}
-    <button class="btn primary" data-action="next">Siguiente</button>
+    ${nextButton(v)}
   </section>`;
 }
 

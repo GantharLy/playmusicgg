@@ -121,3 +121,4 @@ button.scores { all: unset; display: flex; gap: 8px; margin: 10px 0; width: 100%
 .hist { margin: 12px 0 0; padding-left: 22px; max-height: 260px; overflow-y: auto; text-align: left; }
 .hist li { margin: 6px 0; }
 .card .tracker { background: var(--card2); }
+.answers p { margin: .25em 0; }

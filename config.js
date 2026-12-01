@@ -1,20 +1,16 @@
 // Ajustes del juego. No hace falta ninguna cuenta ni clave: todo funciona tal cual.
 export const CONFIG = {
-  // Prefijo de las salas en el servidor público de PeerJS (cámbialo si quieres "aislar" tus salas).
-  PEER_PREFIX: 'musijuego-v1-',
-
-  // Duraciones (ms)
+  // Tiempo para responder (ms). Entre canciones no hay tiempo: se espera a que los dos
+  // pulsen "Siguiente".
   TIMES: {
-    roundIntro: 4000,   // pantalla de presentación de cada prueba
-    reveal: 9000,       // pantalla de solución (se puede saltar)
-    revealClip: 9000,   // cuánto suena la canción en la solución
-    intro: 25000,       // tiempo para responder "sin letra"
-    flashStage: 10000,  // tiempo por fase en "1-2-5 segundos"
-    artist: 20000,
-    year: 25000,
-    genre: 15000,
-    lyrics: 40000,
-    mime: 60000,
+    intro: 60000,       // "sin letra"
+    flashStage: 20000,  // cada fase de "1-2-5 segundos"
+    artist: 50000,
+    year: 45000,
+    genre: 40000,
+    lyrics: 75000,
+    mime: 90000,        // tiempo para hacer la mímica
+    revealClip: 12000,  // cuánto suena la canción en la solución
   },
 
   // Qué parte del fragmento de 30 s de Deezer suena en cada prueba (ms).
@@ -30,6 +26,7 @@ export const CONFIG = {
 
   // Puntos
   POINTS: {
+    attempts: 3,           // intentos por jugador y pregunta (en "1-2-5", por fase)
     intro: 2,
     flash: [3, 2, 1],     // acertar con 1 s, 2 s o 5 s
     artist: 1,
@@ -38,7 +35,6 @@ export const CONFIG = {
     yearMaxDiff: 10,
     genre: 1,
     lyrics: 1,
-    lyricsAttempts: 3,     // intentos por jugador en "completa la letra"
     mimeGuessed: 1,        // quien adivina la mímica
     mimeFailed: -1,        // quien NO la adivina pierde un punto
   },
