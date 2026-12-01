@@ -85,7 +85,7 @@ function act(action) {
 }
 
 function createRoom() {
-  if (!window.Peer) { toast('No se ha podido cargar PeerJS. Revisa la conexión.'); return; }
+  if (!window.mqtt) { toast('No se ha podido cargar la conexión de salas. Revisa internet y recarga.'); return; }
   L.role = 'host';
   L.screen = 'room';
   L.connLost = false;
@@ -118,7 +118,7 @@ function createRoom() {
 }
 
 function joinRoomByCode(code) {
-  if (!window.Peer) { toast('No se ha podido cargar PeerJS. Revisa la conexión.'); return; }
+  if (!window.mqtt) { toast('No se ha podido cargar la conexión de salas. Revisa internet y recarga.'); return; }
   code = String(code || '').trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) { toast('El código son 4 letras.'); return; }
   L.room?.close();
@@ -277,7 +277,7 @@ function homeHTML() {
       <div class="row"><input id="code" class="input code-input" maxlength="4" placeholder="CÓDIGO" autocapitalize="characters" autocomplete="off">
       <button class="btn" data-action="join">Unirme</button></div>
     </section>
-    <p class="muted tiny center">${CATALOG.length} canciones · Audio de Deezer · Letras de LRCLIB · Salas con PeerJS</p>`;
+    <p class="muted tiny center">${CATALOG.length} canciones · Audio de Deezer · Letras de LRCLIB · Salas por MQTT (EMQX)</p>`;
 }
 
 function scoreboard(v) {
