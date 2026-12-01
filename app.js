@@ -69,7 +69,7 @@ function setView(v) {
   const key = `${v.phase}-${v.q?.id}-${v.q?.stage}-${v.q?.started}-${v.roundIdx}`;
   if (v.remainingMs != null) {
     L.deadlineLocal = Date.now() + v.remainingMs;
-    if (key !== L.timerKey) L.timerTotal = v.remainingMs;
+    if (key !== L.timerKey) L.timerTotal = v.q?.answerMs || v.remainingMs;
   } else {
     L.deadlineLocal = null;
   }
@@ -259,7 +259,7 @@ function render() {
 
 function homeHTML() {
   return `
-    <header class="brand"><span class="logo">♪</span> Musijuego <small>1v1</small></header>
+    <header class="brand"><span class="logo">♪</span> Musicart <small>1v1</small></header>
     <section class="card"><h2>1 · Sonido</h2>
       <p class="muted">La música suena en este móvil (fragmentos de Deezer). Sube el volumen y quita el modo silencio.</p>
       <button class="btn" data-action="test-audio">Probar sonido</button></section>
@@ -534,7 +534,8 @@ function tick() {
   const fill = document.querySelector('.timer .fill');
   const num = document.querySelector('.timer-num');
   if (!fill || !L.deadlineLocal) return;
-  const rem = Math.max(0, L.deadlineLocal - Date.now());
+  // Si hay espera previa (fragmento sonando), la cuenta se queda arriba hasta que empieza.
+  const rem = Math.min(Math.max(0, L.deadlineLocal - Date.now()), L.timerTotal || Infinity);
   const pct = L.timerTotal ? (rem / L.timerTotal) * 100 : 0;
   fill.style.width = `${Math.min(100, pct)}%`;
   fill.classList.toggle('low', rem < 5000);

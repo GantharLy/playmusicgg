@@ -1,6 +1,6 @@
 {
-  "name": "Musijuego 1v1",
-  "short_name": "Musijuego",
+  "name": "Musicart",
+  "short_name": "Musicart",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
