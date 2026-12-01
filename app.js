@@ -443,24 +443,41 @@ function mimeHTML(v, q, me) {
   const actorName = nameOf(v, q.actor);
   if (q.actor === me) {
     const sec = q.secret;
+    const guesser = v.order.find((p) => p !== me && v.players[p].connected);
+    const used = guesser ? (q.attempts?.[guesser] || 0) : 0;
     return `<section class="card center">
       <p class="muted">Te toca hacer mímica. Que no vea tu pantalla.</p>
-      <div class="mime-title">${sec ? h(sec.title) : '…'}</div>
+      <div class="mime-title">${q.changing ? 'Cambiando…' : sec ? h(sec.title) : '…'}</div>
       <div class="sartist">${sec ? h(sec.artist) : ''}</div>
       ${q.started ? timerHTML() : ''}
-      ${q.timeUp ? '<p class="status">¡Tiempo!</p>' : ''}
       ${!q.started
         ? `<button class="btn primary big" data-action="mime-start">Empezar (${Math.round(CONFIG.TIMES.mime / 1000)} s)</button>
            ${q.skipsLeft > 0 ? `<button class="btn ghost" data-action="mime-skip">No la conozco: otra canción (${q.skipsLeft})</button>` : ''}`
-        : `<div class="row"><button class="btn good big" data-action="mime-yes">✓ ¡La ha adivinado!</button>
-           <button class="btn bad big" data-action="mime-no">✗ No la ha adivinado</button></div>`}
+        : `<p>${h(nameOf(v, guesser))} está escribiendo el título…</p>
+           <p class="muted tiny">Intentos usados: ${used} de ${q.maxAttempts}. Si no la adivina, pierdes 1 punto.</p>
+           ${q.skipsLeft > 0 ? '<button class="btn ghost" data-action="mime-skip">Cambiar de canción (1) · el tiempo vuelve a empezar</button>' : ''}`}
     </section>`;
   }
+  if (!q.started) {
+    return `<section class="card center">
+      <div class="mime-icon">🤫</div>
+      <h2>${h(actorName)} va a hacer mímica</h2>
+      <p class="muted">Esperando a que ${h(actorName)} empiece…</p>
+    </section>`;
+  }
+  if (q.changing) {
+    return `<section class="card center"><div class="mime-icon">🔄</div>
+      <h2>${h(actorName)} está cambiando de canción…</h2></section>`;
+  }
+  const left = q.maxAttempts - (q.attempts?.[me] || 0);
   return `<section class="card center">
     <div class="mime-icon">🤫</div>
     <h2>${h(actorName)} está haciendo mímica</h2>
-    <p>Di el título de la canción en voz alta. Si no lo adivinas, pierdes un punto.</p>
-    ${q.started ? timerHTML() : `<p class="muted">Esperando a que ${h(actorName)} empiece…</p>`}
+    ${timerHTML()}
+    <div class="row"><input id="guess" class="input" placeholder="${h(q.placeholder)}" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="send">
+      <button class="btn primary" data-action="text-send">Responder</button></div>
+    <p class="muted tiny">Te quedan ${left} intento${left === 1 ? '' : 's'}</p>
+    ${q.lastWrong ? `<p class="status">«${h(q.lastWrong)}» no es.</p>` : ''}
   </section>`;
 }
 
@@ -470,7 +487,9 @@ function revealHTML(v) {
   let result;
   if (q.type === 'mime') {
     const guesser = v.order.find((p) => p !== r.actor);
-    result = guesser ? (r.guessed ? `¡${h(nameOf(v, guesser))} la ha adivinado!` : `${h(nameOf(v, guesser))} no la ha adivinado`) : '';
+    result = guesser
+      ? (r.guessed ? `¡${h(nameOf(v, guesser))} la ha adivinado!` : `${h(nameOf(v, guesser))} no la ha adivinado: ${h(nameOf(v, r.actor))} pierde un punto`)
+      : '';
   } else if (r.winners.length) {
     result = r.winners.map((p) => `¡Punto para ${h(nameOf(v, p))}!`).join(' ');
   } else result = 'Nadie ha acertado';

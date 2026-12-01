@@ -21,6 +21,7 @@ export const CONFIG = {
     otherStartMs: 0,
     artistMs: 12000,
     yearMs: 15000,
+    genreMs: 15000,
     revealStartMs: 0,
   },
 
@@ -35,7 +36,7 @@ export const CONFIG = {
     yearMaxDiff: 10,
     genre: 1,
     lyrics: 1,
-    mimeGuessed: 1,        // quien adivina la mímica
-    mimeFailed: -1,        // quien NO la adivina pierde un punto
+    mimeGuessed: 1,        // el que adivina la mímica gana un punto
+    mimeFailed: -1,        // si no la adivina, el que hace la mímica pierde un punto
   },
 };

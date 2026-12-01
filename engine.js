@@ -13,7 +13,7 @@ import { CONFIG } from './config.js';
 import { GENRES } from './songs.js';
 import { clamp } from './text.js';
 import { pickCloze } from './lyrics.js';
-import { matchTitle, matchArtist, matchGenre, matchWord } from './match.js';
+import { matchSongTitle, matchArtist, matchGenre, matchWord } from './match.js';
 import { mainArtist } from './songs.js';
 
 const P = CONFIG.POINTS;
@@ -35,11 +35,11 @@ export const ROUND_TYPES = {
   },
   year: {
     name: 'Adivina el año',
-    desc: `Ves la canción y suena un fragmento. Di en qué año salió: el que más se acerque gana ${pts(P.yearClosest)}, y si clavas el año, ${pts(P.yearExact)}.`,
+    desc: `Ves la canción y suena un fragmento. Elige en qué año salió: el que más se acerque gana ${pts(P.yearClosest)}, y si clavas el año, ${pts(P.yearExact)}.`,
   },
   genre: {
     name: 'Adivina el género',
-    desc: `Aparece una canción. Escribe su género (pop, rock, reguetón, rap…): si aciertas, ${pts(P.genre)}.`,
+    desc: `Ves la canción y suena un fragmento. Escribe su género (pop, rock, reguetón, rap…): si aciertas, ${pts(P.genre)}.`,
   },
   lyrics: {
     name: 'Completa la letra',
@@ -47,7 +47,7 @@ export const ROUND_TYPES = {
   },
   mime: {
     name: 'Mímica',
-    desc: `Uno ve el título de una canción y lo representa sin hablar ni tararear. Si el otro lo adivina, gana ${pts(P.mimeGuessed)}; si no, pierde ${pts(-P.mimeFailed)}. Después se cambian los papeles.`,
+    desc: `Uno ve el título de una canción y lo representa sin hablar ni tararear; el otro escribe el título. Si lo adivina, gana ${pts(P.mimeGuessed)}; si no, el que hace la mímica pierde ${pts(-P.mimeFailed)}. Después se cambian los papeles.`,
   },
 };
 
@@ -307,7 +307,8 @@ export class GameEngine {
         answerMs = T.year;
         break;
       case 'genre':
-        q = { ...base, prompt: '¿De qué género es?', placeholder: 'Género', hint: GENRE_HINT, song: { title: song.title, artist: song.artist } };
+        clip = { startMs: C.otherStartMs, durMs: C.genreMs };
+        q = { ...base, prompt: '¿De qué género es?', placeholder: 'Género', hint: GENRE_HINT, song: { title: song.title, artist: song.artist }, allowReplay: true };
         this.secret.correct = GENRES[song.genre];
         answerMs = T.genre;
         break;
@@ -319,7 +320,7 @@ export class GameEngine {
       case 'mime': {
         const actors = this.active();
         const actor = actors[(this.s.qIdx - 1) % Math.max(1, actors.length)] || this.s.order[0];
-        q = { ...base, mode: 'mime', input: 'mime', actor, started: false, timeUp: false, skipsLeft: 1, secretFor: { [actor]: { title: song.title, artist: song.artist } } };
+        q = { ...base, mode: 'mime', input: 'mime', placeholder: 'Título de la canción', actor, started: false, skipsLeft: 1, secretFor: { [actor]: { title: song.title, artist: song.artist } } };
         this.secret.correct = song.title;
         break;
       }
@@ -369,7 +370,7 @@ export class GameEngine {
   isCorrect(type, value) {
     const { song, correct } = this.secret;
     switch (type) {
-      case 'intro': case 'flash': return matchTitle(value, song.title, this.allTitles);
+      case 'intro': case 'flash': return matchSongTitle(value, song, this.catalog);
       case 'artist': return matchArtist(value, song.artist, this.allArtists);
       case 'genre': return matchGenre(value, song.genre);
       case 'lyrics': return matchWord(value, correct);
@@ -397,10 +398,12 @@ export class GameEngine {
 
   answer(pid, value, qid) {
     const q = this.s.q;
-    if (this.s.phase !== 'question' || !q || q.mode !== 'answer' || (qid != null && qid !== q.id)) return;
+    if (this.s.phase !== 'question' || !q || (qid != null && qid !== q.id)) return;
     if (!this.s.players[pid] || q.done[pid] || q.out[pid]) return;
     const text = String(value ?? '').trim().slice(0, 80);
     if (!text) return;
+    if (q.mode === 'mime') { this.mimeAnswer(pid, text); return; }
+    if (q.mode !== 'answer') return;
     this.secret.answers[pid] = text;
     q.attempts[pid] = (q.attempts[pid] || 0) + 1;
 
@@ -441,6 +444,9 @@ export class GameEngine {
   }
 
   // ---------- mímica ----------
+  // El que hace la mímica ve el título y pulsa "Empezar"; el otro escribe el título.
+  // Si lo adivina: +P.mimeGuessed para él. Si falla (sin intentos o sin tiempo):
+  // P.mimeFailed (negativo) para el que hace la mímica.
   mime(pid, action) {
     const q = this.s.q;
     if (this.s.phase !== 'question' || !q || q.mode !== 'mime' || pid !== q.actor) return;
@@ -448,23 +454,56 @@ export class GameEngine {
       q.started = true;
       const my = this.token;
       this.s.deadlineAt = this.now() + CONFIG.TIMES.mime;
-      this.later(() => { if (my === this.token && this.s.q === q) { q.timeUp = true; this.publish(); } }, CONFIG.TIMES.mime);
+      this.later(() => { if (my === this.token && this.s.q === q) this.mimeFailed(); }, CONFIG.TIMES.mime);
       this.publish();
-    } else if (action.type === 'mime-skip' && !q.started && q.skipsLeft > 0) {
+    } else if (action.type === 'mime-skip' && q.skipsLeft > 0) {
+      // Cambiar de canción (una vez), antes o durante la mímica. Si ya había empezado,
+      // el tiempo y los intentos vuelven a empezar.
       q.skipsLeft--;
+      this.clearTimers();
       const my = ++this.token;
       q.id = my;
+      q.changing = true;
+      this.publish();
       this.prepare('mime').then((data) => {
-        if (my !== this.token || !data) return;
-        this.secret = { song: data.song, info: data.info, answers: {}, hits: {}, correct: data.song.title, deltas: {} };
-        q.secretFor = { [q.actor]: { title: data.song.title, artist: data.song.artist } };
+        if (my !== this.token) return;
+        q.changing = false;
+        if (data) {
+          this.secret = { song: data.song, info: data.info, answers: {}, hits: {}, correct: data.song.title, deltas: {} };
+          q.secretFor = { [q.actor]: { title: data.song.title, artist: data.song.artist } };
+          q.attempts = {}; q.out = {}; q.done = {}; q.lastWrong = null;
+        }
+        if (q.started) {
+          this.s.deadlineAt = this.now() + CONFIG.TIMES.mime;
+          this.later(() => { if (my === this.token && this.s.q === q) this.mimeFailed(); }, CONFIG.TIMES.mime);
+        }
         this.publish();
       });
-    } else if (action.type === 'mime-result' && q.started) {
-      const guesser = this.other(q.actor);
-      if (guesser) this.award(guesser, action.guessed ? P.mimeGuessed : P.mimeFailed);
-      this.doReveal(action.guessed && guesser ? [guesser] : [], { guessed: !!action.guessed, actor: q.actor });
     }
+  }
+
+  mimeAnswer(pid, text) {
+    const q = this.s.q;
+    if (!q.started || q.changing || pid === q.actor) return;
+    this.secret.answers[pid] = text;
+    q.attempts[pid] = (q.attempts[pid] || 0) + 1;
+    if (matchSongTitle(text, this.secret.song, this.catalog)) {
+      q.done[pid] = true;
+      this.secret.hits[pid] = true;
+      this.award(pid, P.mimeGuessed);
+      this.doReveal([pid], { guessed: true, actor: q.actor });
+      return;
+    }
+    q.lastWrong = { ...(q.lastWrong || {}), [pid]: text.slice(0, 40) };
+    if (q.attempts[pid] >= q.maxAttempts) { q.out[pid] = true; this.mimeFailed(); return; }
+    this.publish();
+  }
+
+  mimeFailed() {
+    const q = this.s.q;
+    if (this.s.phase !== 'question' || q?.mode !== 'mime') return;
+    if (this.other(q.actor)) this.award(q.actor, P.mimeFailed);
+    this.doReveal([], { guessed: false, actor: q.actor });
   }
 
   // ---------- solución ----------
@@ -529,7 +568,7 @@ export class GameEngine {
     switch (a.type) {
       case 'answer': this.answer(pid, a.value, a.qid); break;
       case 'next': this.ready(pid); break;
-      case 'mime-start': case 'mime-skip': case 'mime-result': this.mime(pid, a); break;
+      case 'mime-start': case 'mime-skip': this.mime(pid, a); break;
       case 'settings': if (pid === host) this.setSettings(a.settings); break;
       case 'start': if (pid === host && (this.s.phase === 'lobby' || this.s.phase === 'final')) this.start(); break;
       case 'lobby': if (pid === host) { this.clearTimers(); this.token++; this.stopAudio(); this.s.phase = 'lobby'; this.s.q = null; this.s.reveal = null; this.publish(); } break;

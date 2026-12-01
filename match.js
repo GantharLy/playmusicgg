@@ -59,6 +59,56 @@ export function matchTitle(guess, title, others) {
   return !closerToOther(guess, title, others, titleVariants);
 }
 
+// ---------- Fragmentos de títulos largos ----------
+// En títulos largos (4 palabras o más, o con ":" o paréntesis) vale escribir un trozo
+// que identifique la canción sin dudas: "quevedo", "music sessions", "bizarrap 52"…
+// Reglas: todas las palabras escritas tienen que estar en el título (o ser el artista),
+// al menos una tiene que ser del título, y ninguna otra canción del catálogo puede
+// encajar con lo mismo. Una sola palabra tiene que tener 5 letras o más.
+
+const STOP = new Set(('a an the of to and or in on at for with me my you your i it is be no not oh ' +
+  'de del la el los las un una y o en con por para que se mi tu te lo le es su al').split(' '));
+
+const tokens = (s) => normalize(s).split(' ').filter(Boolean);
+const meaningful = (toks) => toks.filter((t) => /^\d+$/.test(t) || (t.length >= 3 && !STOP.has(t)));
+
+function tokenClose(a, b) {
+  if (a === b) return true;
+  if (/^\d+$/.test(a) || /^\d+$/.test(b)) return false;
+  return levenshtein(a, b) <= Math.min(2, tolerance(b.length));
+}
+
+export function isLongTitle(title) {
+  return /[:(]/.test(title) || tokens(title).length >= 4;
+}
+
+// ¿Encaja lo escrito como fragmento de esta canción?
+function fragmentFits(guessToks, song) {
+  const titleToks = tokens(song.title);
+  const artistToks = tokens(song.artist);
+  let fromTitle = 0;
+  for (const g of guessToks) {
+    if (titleToks.some((t) => tokenClose(g, t))) fromTitle++;
+    else if (!artistToks.some((t) => tokenClose(g, t))) return false;
+  }
+  return fromTitle > 0;
+}
+
+export function matchFragment(guess, song, catalog = []) {
+  if (!isLongTitle(song.title)) return false;
+  const g = meaningful(tokens(guess));
+  if (!g.length || g.every((t) => /^\d+$/.test(t))) return false;
+  if (g.length === 1 && g[0].length < 5) return false;
+  if (!fragmentFits(g, song)) return false;
+  return !catalog.some((o) => o.id !== song.id && o.title !== song.title && fragmentFits(g, o));
+}
+
+// Título completo (con erratas) o, si es largo, un fragmento que lo identifique.
+export function matchSongTitle(guess, song, catalog = []) {
+  const titles = [...new Set(catalog.map((x) => x.title))];
+  return matchTitle(guess, song.title, titles) || matchFragment(guess, song, catalog);
+}
+
 export function artistVariants(artist) {
   const v = new Set([artist, mainArtist(artist)]);
   for (const part of artist.split(/\s+(?:ft\.|feat\.|&|y|x|con)\s+|,\s*/i)) v.add(part);
