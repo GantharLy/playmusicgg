@@ -1,11 +1,19 @@
-// Salas 1v1 a través de un servidor MQTT público (EMQX), por WebSocket seguro.
+// Salas 1v1 a través de servidores MQTT públicos, por WebSocket seguro.
 // Cada móvil solo se conecta "hacia fuera" a internet, así que funciona igual con
 // datos móviles que con cualquier wifi. Sin cuentas ni claves.
+//
+// El anfitrión prueba los servidores en orden y se queda con el primero que responde.
+// La primera letra del código indica qué servidor es, así el invitado va al mismo.
 //
 // Temas:  <RAIZ>/<CÓDIGO>/g  invitado -> anfitrión
 //         <RAIZ>/<CÓDIGO>/h  anfitrión -> invitado
 
-const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const BROKERS = [
+  { url: 'wss://public.cloud.shiftr.io:443', username: 'public', password: 'public' },
+  { url: 'wss://broker.emqx.io:8084/mqtt' },
+  { url: 'wss://broker.hivemq.com:8884/mqtt' },
+];
+const PROBE_MS = 7000;
 const ROOT = 'musijuego-gg/v1/';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const PING_MS = 4000;
@@ -14,21 +22,47 @@ const JOIN_TIMEOUT_MS = 10000;
 
 const rand = () => Math.random().toString(36).slice(2, 10);
 
-export function newCode() {
+const brokerOf = (code) => ALPHABET.indexOf(code[0]) % BROKERS.length;
+
+export function newCode(brokerIndex = 0) {
   let s = '';
-  for (let i = 0; i < 4; i++) s += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  do {
+    s = '';
+    for (let i = 0; i < 4; i++) s += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  } while (brokerOf(s) !== brokerIndex);
   return s;
 }
 
-function connect({ will } = {}) {
+function connect(broker, { will, probe = false } = {}) {
   if (!window.mqtt) throw new Error('No se ha podido cargar la conexión. Revisa que tengas internet y recarga.');
-  return window.mqtt.connect(BROKER, {
+  const { url, ...auth } = broker;
+  return window.mqtt.connect(url, {
+    ...auth,
     clientId: `mj_${rand()}`,
     clean: true,
     keepalive: 20,
-    connectTimeout: 10000,
-    reconnectPeriod: 2000,
+    connectTimeout: probe ? PROBE_MS : 10000,
+    reconnectPeriod: probe ? 0 : 2000,
     ...(will ? { will } : {}),
+  });
+}
+
+// Intenta conectar con un servidor; resuelve con el cliente o null si no responde.
+function probe(broker, will) {
+  return new Promise((resolve) => {
+    let c;
+    try { c = connect(broker, { will, probe: true }); } catch { resolve(null); return; }
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (ok) { c.options.reconnectPeriod = 2000; resolve(c); } else { c.end(true); resolve(null); }
+    };
+    const timer = setTimeout(() => finish(false), PROBE_MS + 500);
+    c.once('connect', () => finish(true));
+    c.once('error', () => finish(false));
+    c.once('close', () => finish(false));
   });
 }
 
@@ -52,14 +86,10 @@ function parse(buf) {
 
 // Crea una sala. handlers: onReady(code), onJoin(), onMessage(msg), onLeave(), onError(text)
 export function hostRoom(handlers) {
-  const code = newCode();
-  const tIn = `${ROOT}${code}/g`;
-  const tOut = `${ROOT}${code}/h`;
-  let client;
-  try {
-    client = connect({ will: { topic: tOut, payload: JSON.stringify({ t: 'host-gone' }), qos: 1 } });
-  } catch (e) { setTimeout(() => handlers.onError(e.message)); return { code, send() {}, close() {} }; }
-
+  let code = '';
+  let tIn = '';
+  let tOut = '';
+  let client = null;
   const dup = deduper();
   let guestId = null;
   let guestAlive = false;
@@ -67,18 +97,35 @@ export function hostRoom(handlers) {
   let ready = false;
   let closed = false;
 
-  const publish = (msg) => client.publish(tOut, JSON.stringify({ ...msg, mid: rand() }), { qos: 1 });
+  const publish = (msg) => client?.publish(tOut, JSON.stringify({ ...msg, mid: rand() }), { qos: 1 });
 
-  client.on('connect', () => {
+  function subscribe() {
     client.subscribe(tIn, { qos: 1 }, (err) => {
       if (err) { handlers.onError('No se ha podido crear la sala. Inténtalo de nuevo.'); return; }
       if (!ready) { ready = true; handlers.onReady(code); } else publish({ t: 'resync' });
     });
-  });
-  client.on('error', () => handlers.onError('Problema de conexión con el servidor de salas. Reintentando…'));
-  client.on('offline', () => { if (!closed) handlers.onError('Sin conexión a internet. Reintentando…'); });
+  }
 
-  client.on('message', (_topic, buf) => {
+  (async () => {
+    if (!window.mqtt) { handlers.onError('No se ha podido cargar la conexión. Revisa que tengas internet y recarga.'); return; }
+    for (let i = 0; i < BROKERS.length && !closed; i++) {
+      const c = newCode(i);
+      const out = `${ROOT}${c}/h`;
+      const cl = await probe(BROKERS[i], { topic: out, payload: JSON.stringify({ t: 'host-gone' }), qos: 1 });
+      if (!cl) continue;
+      if (closed) { cl.end(true); return; }
+      code = c; tIn = `${ROOT}${c}/g`; tOut = out; client = cl;
+      client.on('connect', subscribe); // reconexiones
+      client.on('error', () => {}); // los reintentos los gestiona mqtt.js
+      client.on('offline', () => { if (!closed) handlers.onError('Sin conexión a internet. Reintentando…'); });
+      client.on('message', onMessage);
+      subscribe();
+      return;
+    }
+    if (!closed) handlers.onError('No se puede conectar con ningún servidor de salas. Revisa tu conexión a internet.');
+  })();
+
+  function onMessage(_topic, buf) {
     const m = parse(buf);
     if (!m || !m.id || dup(m.mid)) return;
     if (m.id !== guestId) {
@@ -95,20 +142,20 @@ export function hostRoom(handlers) {
     if (m.t === 'ping') return;
     const { id, mid, ...rest } = m;
     handlers.onMessage(rest);
-  });
+  }
 
   const watchdog = setInterval(() => {
     if (guestAlive && Date.now() - lastSeen > GONE_MS) { guestAlive = false; handlers.onLeave(); }
   }, 3000);
 
   return {
-    code,
+    get code() { return code; },
     send(msg) { if (guestId) publish({ ...msg, to: guestId }); },
     close() {
       closed = true;
       clearInterval(watchdog);
       try { publish({ t: 'host-gone' }); } catch { /* nada */ }
-      setTimeout(() => client.end(true), 300);
+      setTimeout(() => client?.end(true), 300);
     },
   };
 }
@@ -121,7 +168,7 @@ export function joinRoom(code, handlers) {
   const tOut = `${ROOT}${code}/g`;
   let client;
   try {
-    client = connect({ will: { topic: tOut, payload: JSON.stringify({ t: 'bye', id }), qos: 1 } });
+    client = connect(BROKERS[brokerOf(code)], { will: { topic: tOut, payload: JSON.stringify({ t: 'bye', id }), qos: 1 } });
   } catch (e) { setTimeout(() => handlers.onError(e.message)); return { send() {}, close() {} }; }
 
   const dup = deduper();
