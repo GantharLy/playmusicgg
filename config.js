@@ -3,7 +3,7 @@ export const CONFIG = {
   // Tiempo para responder (ms). Entre canciones no hay tiempo: se espera a que los dos
   // pulsen "Siguiente".
   TIMES: {
-    intro: 60000,       // "sin letra"
+    intro: 45000,       // "sin letra"
     flashStage: 20000,  // cada fase de "1-2-5 segundos"
     artist: 50000,
     year: 45000,
@@ -18,6 +18,7 @@ export const CONFIG = {
     introStartMs: 0,      // versión instrumental, desde el principio del fragmento
     introMs: 12000,
     flashStartMs: 0,      // 1, 2 y 5 s desde aquí (los fragmentos de Deezer suelen caer en la parte más conocida)
+    flashHoldMs: 1500,    // margen de carga: el tiempo de respuesta empieza a contar tras el fragmento + esto
     otherStartMs: 0,
     artistMs: 12000,
     yearMs: 15000,
