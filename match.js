@@ -138,13 +138,15 @@ export const GENRE_ALIASES = {
   balada: ['balada', 'baladas', 'ballad', 'cantautor', 'canción de autor', 'romántica', 'balada romántica', 'copla'],
 };
 
-export function matchGenre(guess, genre) {
+// genres: un género o una lista (canciones que admiten dos géneros, p. ej. pop/balada).
+export function matchGenre(guess, genres) {
   const g = squash(guess);
   if (!g) return false;
-  return (GENRE_ALIASES[genre] || [genre]).some((a) => {
+  const list = Array.isArray(genres) ? genres : [genres];
+  return list.some((genre) => (GENRE_ALIASES[genre] || [genre]).some((a) => {
     const t = squash(a);
     return levenshtein(g, t) <= Math.min(2, tolerance(t.length));
-  });
+  }));
 }
 
 // Una palabra de la letra: misma regla de tolerancia.

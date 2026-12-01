@@ -10,7 +10,7 @@
 //   los dos jugadores tienen que pulsar "Siguiente".
 
 import { CONFIG } from './config.js';
-import { GENRES } from './songs.js';
+import { genreLabel } from './songs.js';
 import { clamp } from './text.js';
 import { pickCloze } from './lyrics.js';
 import { matchSongTitle, matchArtist, matchGenre, matchWord } from './match.js';
@@ -290,7 +290,7 @@ export class GameEngine {
         break;
       case 'flash':
         clip = { startMs: C.flashStartMs, durMs: 1000 };
-        q = { ...base, prompt: '¿Qué canción es?', placeholder: 'Título de la canción', stage: 0, allowReplay: false };
+        q = { ...base, prompt: '¿Qué canción es?', placeholder: 'Título de la canción', stage: 0, allowReplay: true };
         this.secret.correct = song.title;
         answerMs = T.flashStage;
         break;
@@ -309,7 +309,7 @@ export class GameEngine {
       case 'genre':
         clip = { startMs: C.otherStartMs, durMs: C.genreMs };
         q = { ...base, prompt: '¿De qué género es?', placeholder: 'Género', hint: GENRE_HINT, song: { title: song.title, artist: song.artist }, allowReplay: true };
-        this.secret.correct = GENRES[song.genre];
+        this.secret.correct = genreLabel(song);
         answerMs = T.genre;
         break;
       case 'lyrics':
@@ -335,16 +335,20 @@ export class GameEngine {
       q.clip = { uri: info.uri, ...clip };
       this.playClip(info.uri, clip.startMs, clip.durMs);
     }
-    if (answerMs) this.setDeadline(answerMs);
+    // En 1-2-5 el tiempo no corre mientras suena el fragmento.
+    if (answerMs) this.setDeadline(answerMs, type === 'flash' ? 1000 + CONFIG.CLIPS.flashHoldMs : 0);
     this.publish();
   }
 
-  setDeadline(ms) {
+  // ms: tiempo para responder. holdMs: espera antes de que empiece a contar
+  // (mientras suena el fragmento); la barra se queda llena durante ese rato.
+  setDeadline(ms, holdMs = 0) {
     this.clearTimers();
-    this.s.deadlineAt = this.now() + ms;
+    this.s.deadlineAt = this.now() + holdMs + ms;
+    if (this.s.q) this.s.q.answerMs = ms;
     const my = this.token;
     const stage = this.s.q?.stage;
-    this.later(() => { if (my === this.token && this.s.q?.stage === stage) this.onTimeout(); }, ms);
+    this.later(() => { if (my === this.token && this.s.q?.stage === stage) this.onTimeout(); }, holdMs + ms);
   }
 
   onTimeout() {
@@ -363,7 +367,7 @@ export class GameEngine {
     const dur = [1000, 2000, 5000][q.stage];
     q.clip = { ...q.clip, durMs: dur };
     this.playClip(q.clip.uri, q.clip.startMs, dur);
-    this.setDeadline(CONFIG.TIMES.flashStage);
+    this.setDeadline(CONFIG.TIMES.flashStage, dur + CONFIG.CLIPS.flashHoldMs);
     this.publish();
   }
 
@@ -372,7 +376,7 @@ export class GameEngine {
     switch (type) {
       case 'intro': case 'flash': return matchSongTitle(value, song, this.catalog);
       case 'artist': return matchArtist(value, song.artist, this.allArtists);
-      case 'genre': return matchGenre(value, song.genre);
+      case 'genre': return matchGenre(value, song.genres || [song.genre]);
       case 'lyrics': return matchWord(value, correct);
       default: return false;
     }
@@ -516,7 +520,7 @@ export class GameEngine {
     for (const [p, v] of Object.entries(this.secret.answers)) answers[p] = { text: v, ok: q.type === 'year' ? winners.includes(p) : !!this.secret.hits[p] };
     this.s.reveal = {
       correct: String(this.secret.correct),
-      song: { title: song.title, artist: song.artist, year: song.year, genre: GENRES[song.genre], image: info?.image || null },
+      song: { title: song.title, artist: song.artist, year: song.year, genre: genreLabel(song), image: info?.image || null },
       winners,
       deltas: { ...this.secret.deltas },
       answers,
